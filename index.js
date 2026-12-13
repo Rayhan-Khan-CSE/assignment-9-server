@@ -3,6 +3,7 @@ import express from "express";
 import cors from "cors";
 import "dotenv/config";
 import { MongoClient } from "mongodb";
+import profileRoutes from "./routes/profile.js";
 
 import adminRoutes, {
     setAdminCollections,
@@ -86,6 +87,9 @@ app.use("/vendor", vendorRoutes);
 
 // Customer APIs
 app.use("/customer", customerRoutes);
+
+// Profile APIs
+app.use("/profile", profileRoutes);
 
 // Public Menu API
 app.get("/menuItems", async (req, res) => {
