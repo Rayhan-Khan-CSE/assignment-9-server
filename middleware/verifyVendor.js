@@ -7,6 +7,7 @@ const verifyVendor = async (req, res, next) => {
                 headers: {
                     cookie: req.headers.cookie || "",
                 },
+                cache: "no-store",
             }
         );
 
@@ -16,6 +17,13 @@ const verifyVendor = async (req, res, next) => {
             return res.status(401).send({
                 success: false,
                 message: "Please login first!",
+            });
+        }
+
+        if (session.user.isBlocked === true) {
+            return res.status(403).send({
+                success: false,
+                message: "Your account has been blocked!",
             });
         }
 
