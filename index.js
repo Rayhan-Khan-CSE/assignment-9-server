@@ -50,7 +50,7 @@ const connectedClient = await connectToMongoDB();
 const db = connectedClient.db("pizza-hub");
 
 // Collections
-const usersCollection = db.collection("users");
+const usersCollection = db.collection("user");
 const menuItemsCollection = db.collection("menuItems");
 const ordersCollection = db.collection("orders");
 const transactionsCollection = db.collection("transactions");
