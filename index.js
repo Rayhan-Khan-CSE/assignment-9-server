@@ -3,7 +3,12 @@ import express from "express";
 import cors from "cors";
 import "dotenv/config";
 import { MongoClient } from "mongodb";
+
 import profileRoutes from "./routes/profile.js";
+
+import paymentRoutes, {
+    setPaymentCollections,
+} from "./routes/payment.js";
 
 import adminRoutes, {
     setAdminCollections,
@@ -49,67 +54,134 @@ const connectedClient = await connectToMongoDB();
 
 const db = connectedClient.db("pizza-hub");
 
-// Collections
+// MongoDB Collections
 const usersCollection = db.collection("user");
 const menuItemsCollection = db.collection("menuItems");
 const ordersCollection = db.collection("orders");
 const transactionsCollection = db.collection("transactions");
+const subscriptionsCollection = db.collection("vendorSubscriptions");
+const paymentCollection = db.collection("payments");
 
-const subscriptionsCollection = db.collection(
-    "vendorSubscriptions"
-);
-
-// Pass collections to Vendor routes
+// Vendor Collections
 setVendorCollections({
     menuItemsCollection,
     ordersCollection,
     subscriptionsCollection,
 });
 
-// Pass collections to Admin routes
+// Admin Collections
 setAdminCollections({
     usersCollection,
     menuItemsCollection,
     transactionsCollection,
 });
 
-// Pass collections to Customer routes
+// Customer Collections
 setCustomerCollections({
     ordersCollection,
     menuItemsCollection,
 });
 
-// Admin APIs
+// Payment Collections
+setPaymentCollections({
+    paymentCollection,
+    subscriptionsCollection,
+    transactionsCollection,
+});
+
+// ======================================
+// API ROUTES
+// ======================================
+
 app.use("/admin", adminRoutes);
-
-// Vendor APIs
 app.use("/vendor", vendorRoutes);
-
-// Customer APIs
 app.use("/customer", customerRoutes);
-
-// Profile APIs
 app.use("/profile", profileRoutes);
+app.use("/payments", paymentRoutes);
 
-// Public Menu API
+// ======================================
+// PUBLIC MENU API
+// GET APPROVED AND AVAILABLE MENU ITEMS
+// PREMIUM ITEMS WILL APPEAR FIRST
+// ======================================
+
 app.get("/menuItems", async (req, res) => {
     try {
-        const result = await menuItemsCollection.find({
-            status: "Approved",
-            isAvailable: true,
-        }).toArray();
+        // Step 1: Get approved and available menu items
+        const menuItems = await menuItemsCollection
+            .find({
+                status: "Approved",
+                isAvailable: true,
+            })
+            .toArray();
+
+        // No menu items found
+        if (menuItems.length === 0) {
+            return res.send([]);
+        }
+
+        // Step 2: Get all vendor IDs
+        const vendorIds = [
+            ...new Set(menuItems.map((item) => item.vendorId)),
+        ];
+
+        // Step 3: Find Premium vendors
+        const premiumVendors = await subscriptionsCollection
+            .find({
+                vendorId: { $in: vendorIds },
+                plan: "Premium",
+            })
+            .project({
+                vendorId: 1,
+            })
+            .toArray();
+
+        // Step 4: Create a list of Premium vendor IDs
+        const premiumVendorIds = new Set(
+            premiumVendors.map((vendor) => vendor.vendorId)
+        );
+
+        // Step 5: Add Premium information to menu items
+        const result = menuItems.map((item) => {
+            const isPremium = premiumVendorIds.has(item.vendorId);
+
+            return {
+                ...item,
+                isPremium,
+                isFeatured: isPremium,
+                premiumBadge: isPremium ? "Premium" : null,
+            };
+        });
+
+        // Step 6: Premium items first, then newest items
+        result.sort((a, b) => {
+            if (a.isPremium !== b.isPremium) {
+                return Number(b.isPremium) - Number(a.isPremium);
+            }
+
+            return (
+                new Date(b.createdAt || 0) -
+                new Date(a.createdAt || 0)
+            );
+        });
 
         res.send(result);
     } catch (error) {
         console.error("Menu fetch error:", error);
 
         res.status(500).send({
+            success: false,
             message: "Failed to fetch menu items!",
         });
     }
 });
 
-// Server
-app.listen(process.env.PORT || 5000, () => {
-    console.log("Server is running on port 5000");
+// ======================================
+// SERVER
+// ======================================
+
+const PORT = process.env.PORT || 5000;
+
+app.listen(PORT, () => {
+    console.log(`Server is running on port ${PORT}`);
 });
