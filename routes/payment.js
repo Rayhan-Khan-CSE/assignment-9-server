@@ -35,21 +35,12 @@ function checkCollections(req, res, next) {
     next();
 }
 
-// --------------------------------------------------
-// 1. STRIPE WEBHOOK
-// --------------------------------------------------
-
-// IMPORTANT:
-// This function is exported and used directly in index.js.
-// Do not put verifyVendor middleware on this endpoint.
-// Stripe sends the request, not the logged-in vendor.
-
+// STRIPE WEBHOOK
 export async function handleStripeWebhook(req, res) {
     const signature = req.headers["stripe-signature"];
 
     let event;
 
-    // Verify Stripe signature
     try {
         if (!process.env.STRIPE_WEBHOOK_SECRET) {
             throw new Error("Stripe webhook secret is missing!");
@@ -61,7 +52,10 @@ export async function handleStripeWebhook(req, res) {
             process.env.STRIPE_WEBHOOK_SECRET
         );
     } catch (error) {
-        console.error("Webhook signature verification failed:", error.message);
+        console.error(
+            "Webhook signature verification failed:",
+            error.message
+        );
 
         return res.status(400).send({
             success: false,
@@ -69,7 +63,6 @@ export async function handleStripeWebhook(req, res) {
         });
     }
 
-    // We only need this event for our one-time Premium payment
     if (event.type !== "checkout.session.completed") {
         return res.status(200).send({
             received: true,
@@ -80,7 +73,6 @@ export async function handleStripeWebhook(req, res) {
     try {
         const session = event.data.object;
 
-        // Check payment information
         if (
             session.mode !== "payment" ||
             session.payment_status !== "paid"
@@ -91,7 +83,6 @@ export async function handleStripeWebhook(req, res) {
             });
         }
 
-        // Check vendor information
         const vendorId = session.metadata?.userId;
 
         if (
@@ -124,7 +115,6 @@ export async function handleStripeWebhook(req, res) {
             createdAt: paymentDate,
         };
 
-        // Save payment only once
         await paymentCollection.updateOne(
             { sessionId: session.id },
             {
@@ -133,7 +123,6 @@ export async function handleStripeWebhook(req, res) {
             { upsert: true }
         );
 
-        // Save transaction only once
         await transactionsCollection.updateOne(
             { sessionId: session.id },
             {
@@ -153,7 +142,6 @@ export async function handleStripeWebhook(req, res) {
             { upsert: true }
         );
 
-        // Activate Premium
         await subscriptionsCollection.updateOne(
             { vendorId },
             {
@@ -178,10 +166,10 @@ export async function handleStripeWebhook(req, res) {
             success: true,
             message: "Premium activated successfully!",
         });
+
     } catch (error) {
         console.error("Webhook processing error:", error);
 
-        // Stripe will retry when it receives a server error
         return res.status(500).send({
             success: false,
             message: "Webhook processing failed!",
@@ -189,10 +177,7 @@ export async function handleStripeWebhook(req, res) {
     }
 }
 
-// --------------------------------------------------
-// 2. NORMAL PAYMENT ROUTES
-// --------------------------------------------------
-
+// NORMAL PAYMENT ROUTES
 router.use(verifyVendor);
 router.use(checkCollections);
 
@@ -262,14 +247,16 @@ router.post("/checkout", async (req, res) => {
             success_url:
                 `${process.env.FRONTEND_URL}/dashboard/vendor/subscription/success?session_id={CHECKOUT_SESSION_ID}`,
 
+            // Redirect when customer cancels Stripe Checkout
             cancel_url:
-                `${process.env.FRONTEND_URL}/dashboard/vendor/subscription`,
+                `${process.env.FRONTEND_URL}/dashboard/vendor/subscription/cancel`,
         });
 
         return res.send({
             success: true,
             url: session.url,
         });
+
     } catch (error) {
         console.error("Stripe Checkout Error:", error);
 
@@ -281,13 +268,7 @@ router.post("/checkout", async (req, res) => {
     }
 });
 
-// --------------------------------------------------
-// 3. VERIFY PAYMENT STATUS
-// --------------------------------------------------
-
-// This endpoint DOES NOT activate Premium.
-// Only the verified Stripe webhook can activate Premium.
-
+// Verify Payment Status
 router.post("/checkout-verify", async (req, res) => {
     try {
         const { sessionId } = req.body;
@@ -301,7 +282,6 @@ router.post("/checkout-verify", async (req, res) => {
 
         const session = await stripe.checkout.sessions.retrieve(sessionId);
 
-        // Check payment ownership
         if (
             session.metadata?.userId !== req.user.id ||
             session.metadata?.plan !== "Premium"
@@ -322,7 +302,6 @@ router.post("/checkout-verify", async (req, res) => {
             });
         }
 
-        // Check whether the webhook activated Premium
         const subscription = await subscriptionsCollection.findOne({
             vendorId: req.user.id,
             plan: "Premium",
@@ -342,6 +321,7 @@ router.post("/checkout-verify", async (req, res) => {
             activated: true,
             message: "Lifetime Premium is active!",
         });
+
     } catch (error) {
         console.error("Payment verification error:", error);
 
