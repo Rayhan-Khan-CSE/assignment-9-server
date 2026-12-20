@@ -24,7 +24,7 @@ import customerRoutes, {
     setCustomerCollections,
 } from "./routes/customer.js";
 
-// New JWT test route
+// JWT test route
 import jwtTestRoutes from "./routes/jwtTest.js";
 
 const app = express();
@@ -89,7 +89,7 @@ setPaymentCollections({
     transactionsCollection,
 });
 
-// Unique indexes prevent duplicate payment records
+// Unique indexes for payment records
 await paymentCollection.createIndex(
     { sessionId: 1 },
     { unique: true }
@@ -100,9 +100,7 @@ await transactionsCollection.createIndex(
     { unique: true }
 );
 
-// IMPORTANT:
-// Stripe webhook must be registered before express.json()
-
+// Stripe webhook must be before express.json()
 app.post(
     "/payments/webhook",
     express.raw({ type: "application/json" }),
@@ -119,23 +117,58 @@ app.use("/customer", customerRoutes);
 app.use("/profile", profileRoutes);
 app.use("/payments", paymentRoutes);
 
-// New JWT testing route
+// JWT testing route
 app.use("/api/jwt", jwtTestRoutes);
 
-// Public menu API
+// Helper function to safely search text
+const escapeRegex = (text) => {
+    return text.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+};
+
+// Public Menu API with Advanced Search and Price Sorting
 app.get("/menuItems", async (req, res) => {
     try {
+        const { search, category, sort } = req.query;
+
+        // Base query
+        const query = {
+            status: "Approved",
+            isAvailable: true,
+        };
+
+        // Category filtering
+        if (category) {
+            query.category = {
+                $regex: `^${escapeRegex(category.trim())}$`,
+                $options: "i",
+            };
+        }
+
+        // Advanced search
+        if (search && search.trim()) {
+            const searchRegex = new RegExp(
+                escapeRegex(search.trim()),
+                "i"
+            );
+
+            query.$or = [
+                { name: searchRegex },
+                { category: searchRegex },
+                { vendorName: searchRegex },
+                { location: searchRegex },
+            ];
+        }
+
+        // Get matching menu items
         const menuItems = await menuItemsCollection
-            .find({
-                status: "Approved",
-                isAvailable: true,
-            })
+            .find(query)
             .toArray();
 
         if (menuItems.length === 0) {
             return res.send([]);
         }
 
+        // Find premium vendors
         const vendorIds = [
             ...new Set(menuItems.map((item) => item.vendorId)),
         ];
@@ -154,6 +187,7 @@ app.get("/menuItems", async (req, res) => {
             premiumVendors.map((vendor) => vendor.vendorId)
         );
 
+        // Add premium information
         const result = menuItems.map((item) => {
             const isPremium = premiumVendorIds.has(item.vendorId);
 
@@ -165,17 +199,28 @@ app.get("/menuItems", async (req, res) => {
             };
         });
 
-        // Premium vendors appear first
-        result.sort((a, b) => {
-            if (a.isPremium !== b.isPremium) {
-                return Number(b.isPremium) - Number(a.isPremium);
-            }
-
-            return (
-                new Date(b.createdAt || 0) -
-                new Date(a.createdAt || 0)
+        // Price sorting
+        if (sort === "low") {
+            result.sort(
+                (a, b) => Number(a.price) - Number(b.price)
             );
-        });
+        } else if (sort === "high") {
+            result.sort(
+                (a, b) => Number(b.price) - Number(a.price)
+            );
+        } else {
+            // Default: Premium vendors first
+            result.sort((a, b) => {
+                if (a.isPremium !== b.isPremium) {
+                    return Number(b.isPremium) - Number(a.isPremium);
+                }
+
+                return (
+                    new Date(b.createdAt || 0) -
+                    new Date(a.createdAt || 0)
+                );
+            });
+        }
 
         res.send(result);
 
