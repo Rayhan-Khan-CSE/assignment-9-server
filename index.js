@@ -4,6 +4,7 @@ import cors from "cors";
 import "dotenv/config";
 import { MongoClient } from "mongodb";
 
+// Existing routes
 import profileRoutes from "./routes/profile.js";
 
 import paymentRoutes, {
@@ -22,6 +23,9 @@ import vendorRoutes, {
 import customerRoutes, {
     setCustomerCollections,
 } from "./routes/customer.js";
+
+// New JWT test route
+import jwtTestRoutes from "./routes/jwtTest.js";
 
 const app = express();
 
@@ -97,10 +101,7 @@ await transactionsCollection.createIndex(
 );
 
 // IMPORTANT:
-// Webhook route must be registered BEFORE express.json().
-//
-// Stripe needs the original raw request body
-// to verify the webhook signature.
+// Stripe webhook must be registered before express.json()
 
 app.post(
     "/payments/webhook",
@@ -108,15 +109,18 @@ app.post(
     handleStripeWebhook
 );
 
-// Normal JSON middleware for other APIs
+// Normal JSON middleware
 app.use(express.json());
 
-// Backend routes
+// Existing backend routes
 app.use("/admin", adminRoutes);
 app.use("/vendor", vendorRoutes);
 app.use("/customer", customerRoutes);
 app.use("/profile", profileRoutes);
 app.use("/payments", paymentRoutes);
+
+// New JWT testing route
+app.use("/api/jwt", jwtTestRoutes);
 
 // Public menu API
 app.get("/menuItems", async (req, res) => {
@@ -174,6 +178,7 @@ app.get("/menuItems", async (req, res) => {
         });
 
         res.send(result);
+
     } catch (error) {
         console.error("Menu fetch error:", error);
 
