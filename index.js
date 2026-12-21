@@ -77,6 +77,9 @@ app.post(
     handleStripeWebhook
 );
 app.use(express.json());
+app.get("/", (req, res) => {
+    res.send("Welcome to Pizza Hub");
+});
 app.use("/admin", adminRoutes);
 app.use("/vendor", vendorRoutes);
 app.use("/customer", customerRoutes);
@@ -173,3 +176,4 @@ const PORT = process.env.PORT || 5000;
 app.listen(PORT, () => {
     console.log(`Server is running on port ${PORT}`);
 });
+export default app;
