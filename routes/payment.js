@@ -1,25 +1,17 @@
 
 import express from "express";
 import Stripe from "stripe";
-
 import verifyVendor from "../middleware/verifyVendor.js";
-
 const router = express.Router();
-
 const stripe = new Stripe(process.env.STRIPE_SECRET_KEY);
-
 let paymentCollection;
 let subscriptionsCollection;
 let transactionsCollection;
-
-// Set MongoDB collections
 export function setPaymentCollections(collections) {
     paymentCollection = collections.paymentCollection;
     subscriptionsCollection = collections.subscriptionsCollection;
     transactionsCollection = collections.transactionsCollection;
 }
-
-// Check database connection
 function checkCollections(req, res, next) {
     if (
         !paymentCollection ||
@@ -31,21 +23,15 @@ function checkCollections(req, res, next) {
             message: "Payment database is not connected!",
         });
     }
-
     next();
 }
-
-// STRIPE WEBHOOK
 export async function handleStripeWebhook(req, res) {
     const signature = req.headers["stripe-signature"];
-
     let event;
-
     try {
         if (!process.env.STRIPE_WEBHOOK_SECRET) {
             throw new Error("Stripe webhook secret is missing!");
         }
-
         event = stripe.webhooks.constructEvent(
             req.body,
             signature,
@@ -56,23 +42,19 @@ export async function handleStripeWebhook(req, res) {
             "Webhook signature verification failed:",
             error.message
         );
-
         return res.status(400).send({
             success: false,
             message: "Invalid Stripe webhook signature!",
         });
     }
-
     if (event.type !== "checkout.session.completed") {
         return res.status(200).send({
             received: true,
             message: "Event ignored!",
         });
     }
-
     try {
         const session = event.data.object;
-
         if (
             session.mode !== "payment" ||
             session.payment_status !== "paid"
@@ -82,9 +64,7 @@ export async function handleStripeWebhook(req, res) {
                 message: "Payment is not completed!",
             });
         }
-
         const vendorId = session.metadata?.userId;
-
         if (
             !vendorId ||
             session.metadata?.plan !== "Premium"
@@ -94,9 +74,7 @@ export async function handleStripeWebhook(req, res) {
                 message: "Invalid payment metadata!",
             });
         }
-
         const paymentDate = new Date();
-
         const payment = {
             sessionId: session.id,
             vendorId,
@@ -114,7 +92,6 @@ export async function handleStripeWebhook(req, res) {
             payment_date: paymentDate,
             createdAt: paymentDate,
         };
-
         await paymentCollection.updateOne(
             { sessionId: session.id },
             {
@@ -122,7 +99,6 @@ export async function handleStripeWebhook(req, res) {
             },
             { upsert: true }
         );
-
         await transactionsCollection.updateOne(
             { sessionId: session.id },
             {
@@ -141,7 +117,6 @@ export async function handleStripeWebhook(req, res) {
             },
             { upsert: true }
         );
-
         await subscriptionsCollection.updateOne(
             { vendorId },
             {
@@ -156,110 +131,84 @@ export async function handleStripeWebhook(req, res) {
             },
             { upsert: true }
         );
-
         console.log(
             `Premium activated successfully for vendor: ${vendorId}`
         );
-
         return res.status(200).send({
             received: true,
             success: true,
             message: "Premium activated successfully!",
         });
-
     } catch (error) {
         console.error("Webhook processing error:", error);
-
         return res.status(500).send({
             success: false,
             message: "Webhook processing failed!",
         });
     }
 }
-
-// NORMAL PAYMENT ROUTES
 router.use(verifyVendor);
 router.use(checkCollections);
-
-// Create Stripe Checkout Session
 router.post("/checkout", async (req, res) => {
     try {
         const amount = Number(process.env.PREMIUM_PRICE);
-
         const currency = (
             process.env.STRIPE_CURRENCY || "usd"
         ).toLowerCase();
-
         if (!Number.isSafeInteger(amount) || amount <= 0) {
             return res.status(500).send({
                 success: false,
                 message: "Please configure a valid Premium price!",
             });
         }
-
         if (!process.env.FRONTEND_URL) {
             return res.status(500).send({
                 success: false,
                 message: "Frontend URL is not configured!",
             });
         }
-
         const subscription = await subscriptionsCollection.findOne({
             vendorId: req.user.id,
         });
-
         if (subscription?.plan === "Premium") {
             return res.status(409).send({
                 success: false,
                 message: "You already have Lifetime Premium!",
             });
         }
-
         const session = await stripe.checkout.sessions.create({
             mode: "payment",
-
             line_items: [
                 {
                     price_data: {
                         currency,
-
                         product_data: {
                             name: "PizzaHub Lifetime Premium",
                             description:
                                 "One-time payment for Lifetime Premium membership",
                         },
-
                         unit_amount: amount,
                     },
-
                     quantity: 1,
                 },
             ],
-
             customer_email: req.user.email,
-
             metadata: {
                 userId: req.user.id,
                 vendorName: req.user.name || "",
                 plan: "Premium",
             },
-
             success_url:
                 `${process.env.FRONTEND_URL}/dashboard/vendor/subscription/success?session_id={CHECKOUT_SESSION_ID}`,
-
-            // Redirect when customer cancels Stripe Checkout
             cancel_url:
                 `${process.env.FRONTEND_URL}/dashboard/vendor/subscription/cancel`,
         });
-
         return res.send({
             success: true,
             url: session.url,
         });
-
     } catch (error) {
         console.error("Stripe Checkout Error:", error);
-
         return res.status(500).send({
             success: false,
             message:
@@ -267,21 +216,16 @@ router.post("/checkout", async (req, res) => {
         });
     }
 });
-
-// Verify Payment Status
 router.post("/checkout-verify", async (req, res) => {
     try {
         const { sessionId } = req.body;
-
         if (!sessionId) {
             return res.status(400).send({
                 success: false,
                 message: "Session ID is required!",
             });
         }
-
         const session = await stripe.checkout.sessions.retrieve(sessionId);
-
         if (
             session.metadata?.userId !== req.user.id ||
             session.metadata?.plan !== "Premium"
@@ -291,7 +235,6 @@ router.post("/checkout-verify", async (req, res) => {
                 message: "This payment does not belong to you!",
             });
         }
-
         if (
             session.status !== "complete" ||
             session.payment_status !== "paid"
@@ -301,12 +244,10 @@ router.post("/checkout-verify", async (req, res) => {
                 message: "Payment has not been completed!",
             });
         }
-
         const subscription = await subscriptionsCollection.findOne({
             vendorId: req.user.id,
             plan: "Premium",
         });
-
         if (!subscription) {
             return res.status(202).send({
                 success: true,
@@ -315,16 +256,13 @@ router.post("/checkout-verify", async (req, res) => {
                     "Payment received! Waiting for Stripe webhook confirmation.",
             });
         }
-
         return res.send({
             success: true,
             activated: true,
             message: "Lifetime Premium is active!",
         });
-
     } catch (error) {
         console.error("Payment verification error:", error);
-
         return res.status(500).send({
             success: false,
             message:
@@ -332,5 +270,4 @@ router.post("/checkout-verify", async (req, res) => {
         });
     }
 });
-
 export default router;

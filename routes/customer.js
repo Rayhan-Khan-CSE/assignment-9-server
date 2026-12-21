@@ -2,24 +2,17 @@
 import express from "express";
 import { ObjectId } from "mongodb";
 import verifyCustomer from "../middleware/verifyCustomer.js";
-
 const router = express.Router();
-
 let ordersCollection;
 let menuItemsCollection;
-
 export const setCustomerCollections = (collections) => {
     ordersCollection = collections.ordersCollection;
     menuItemsCollection = collections.menuItemsCollection;
 };
-
 router.use(verifyCustomer);
-
-// Customer Dashboard
 router.get("/dashboard", async (req, res) => {
     try {
         const customerId = req.user.id;
-
         const [
             totalOrders,
             pendingOrders,
@@ -40,7 +33,6 @@ router.get("/dashboard", async (req, res) => {
                 status: "Rejected",
             }),
         ]);
-
         res.send({
             success: true,
             stats: {
@@ -59,8 +51,6 @@ router.get("/dashboard", async (req, res) => {
         });
     }
 });
-
-// Place Order with Duplicate Order Prevention
 router.post("/orders", async (req, res) => {
     try {
         const {
@@ -69,7 +59,6 @@ router.post("/orders", async (req, res) => {
             deliveryAddress,
             message,
         } = req.body;
-
         if (
             !ObjectId.isValid(itemId) ||
             !deliveryDate ||
@@ -80,28 +69,23 @@ router.post("/orders", async (req, res) => {
                 message: "Please provide valid order information!",
             });
         }
-
         const item = await menuItemsCollection.findOne({
             _id: new ObjectId(itemId),
             status: "Approved",
             isAvailable: true,
         });
-
         if (!item) {
             return res.status(404).send({
                 success: false,
                 message: "Menu item is unavailable!",
             });
         }
-
         if (item.vendorId === req.user.id) {
             return res.status(403).send({
                 success: false,
                 message: "You cannot order your own item!",
             });
         }
-
-        // Check if the customer already has an active duplicate order
         const existingOrder = await ordersCollection.findOne({
             customerId: req.user.id,
             itemId: String(item._id),
@@ -110,15 +94,12 @@ router.post("/orders", async (req, res) => {
                 $in: ["Pending", "Accepted"],
             },
         });
-
         if (existingOrder) {
             return res.status(409).send({
                 success: false,
                 message: "You have already placed this order!",
             });
         }
-
-        // Create new order
         const order = {
             itemId: String(item._id),
             itemName: item.name,
@@ -135,9 +116,7 @@ router.post("/orders", async (req, res) => {
             status: "Pending",
             createdAt: new Date(),
         };
-
         const result = await ordersCollection.insertOne(order);
-
         res.status(201).send({
             success: true,
             message: "Order placed successfully!",
@@ -145,15 +124,12 @@ router.post("/orders", async (req, res) => {
         });
     } catch (error) {
         console.error(error);
-
         res.status(500).send({
             success: false,
             message: "Failed to place order!",
         });
     }
 });
-
-// Get Customer Orders
 router.get("/orders", async (req, res) => {
     try {
         const orders = await ordersCollection
@@ -162,33 +138,27 @@ router.get("/orders", async (req, res) => {
             })
             .sort({ createdAt: -1 })
             .toArray();
-
         res.send({
             success: true,
             data: orders,
         });
     } catch (error) {
         console.error(error);
-
         res.status(500).send({
             success: false,
             message: "Failed to fetch orders!",
         });
     }
 });
-
-// Cancel Order
 router.patch("/orders/:id/cancel", async (req, res) => {
     try {
         const { id } = req.params;
-
         if (!ObjectId.isValid(id)) {
             return res.status(400).send({
                 success: false,
                 message: "Invalid order ID!",
             });
         }
-
         const result = await ordersCollection.updateOne(
             {
                 _id: new ObjectId(id),
@@ -202,26 +172,22 @@ router.patch("/orders/:id/cancel", async (req, res) => {
                 },
             }
         );
-
         if (!result.modifiedCount) {
             return res.status(409).send({
                 success: false,
                 message: "Order cannot be cancelled!",
             });
         }
-
         res.send({
             success: true,
             message: "Order cancelled successfully!",
         });
     } catch (error) {
         console.error(error);
-
         res.status(500).send({
             success: false,
             message: "Failed to cancel order!",
         });
     }
 });
-
 export default router;
