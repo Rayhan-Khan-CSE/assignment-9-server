@@ -18,6 +18,7 @@ import customerRoutes, {
     setCustomerCollections,
 } from "./routes/customer.js";
 import jwtTestRoutes from "./routes/jwtTest.js";
+//test
 const app = express();
 app.use(
     cors({
